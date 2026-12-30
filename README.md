@@ -42,10 +42,11 @@ Treat the token like a password: anyone who has it can read and change your book
 ```powershell
 git clone https://github.com/jdtraining/eboekhouden-mcp.git
 cd eboekhouden-mcp
-npm install
+npm ci --ignore-scripts
+npm run build
 ```
 
-`npm install` also builds the server. Without git, use **Code > Download ZIP** on GitHub, unpack it, and run `npm install` in that folder.
+`npm ci --ignore-scripts` installs the exact locked dependencies from `package-lock.json` without running install scripts, and `npm run build` compiles the server. Without git, use **Code > Download ZIP** on GitHub, unpack it, and run those commands in that folder.
 
 You need the full path to `dist/index.js` in the next step, for example `C:\Users\you\eboekhouden-mcp\dist\index.js`. To print it:
 
@@ -92,8 +93,10 @@ In JSON, write every backslash in a Windows path twice (`\\`). Quit Claude Deskt
 <summary><b>Claude Code</b></summary>
 
 ```powershell
-claude mcp add eboekhouden --scope user -e EBOEKHOUDEN_API_TOKEN=your-token -e EBOEKHOUDEN_ALLOW_WRITE=false -- node "C:\Users\you\eboekhouden-mcp\dist\index.js"
+claude mcp add eboekhouden --scope user -e EBOEKHOUDEN_ALLOW_WRITE=false -- node "C:\Users\you\eboekhouden-mcp\dist\index.js"
 ```
+
+Then add `EBOEKHOUDEN_API_TOKEN` to the `eboekhouden` entry in `~/.claude.json` (instead of passing `-e EBOEKHOUDEN_API_TOKEN=...` on the command line, which would save your token in shell history). On macOS/Linux, restrict permissions with `chmod 600 ~/.claude.json`.
 
 Start a new session. `/mcp` shows whether the server is connected.
 
@@ -157,7 +160,7 @@ Tips for working safely:
 
 - Start read-only and turn on write mode only once you trust how it works.
 - Let the assistant show you each invoice or booking before it creates it. Claude and Copilot ask for your approval before every write tool call, unless you've allowed it permanently.
-- `create_invoice` with `sendEmail` mails the invoice to your customer **immediately**. Ask for it only when you mean to send.
+- `create_invoice` can only email invoices when **both** `EBOEKHOUDEN_ALLOW_WRITE=true` and `EBOEKHOUDEN_ALLOW_EMAIL=true` are set. When enabled, `sendEmail` mails the invoice to your customer **immediately**. Ask for it only when you mean to send.
 - Check what was created in e-Boekhouden itself. You remain responsible for your bookkeeping.
 
 After changing a setting, restart the server: restart your app, or reconnect the server.
@@ -196,13 +199,15 @@ Text filters accept the wildcards `%` (any characters) and `?` (one character), 
 |---|---|---|
 | `EBOEKHOUDEN_API_TOKEN` | (required) | Your e-Boekhouden API token |
 | `EBOEKHOUDEN_ALLOW_WRITE` | `false` | `true` adds the tools that create and change data |
+| `EBOEKHOUDEN_ALLOW_EMAIL` | `false` | `true` (with `EBOEKHOUDEN_ALLOW_WRITE=true`) enables the `sendEmail` option on `create_invoice` to email invoices directly to customers |
 | `EBOEKHOUDEN_SOURCE` | `eboekh_mcp` | Name this integration reports to e-Boekhouden; helps their support recognise it. At most 10 characters: letters, digits, underscores and spaces |
 
 ## Privacy and security
 
-- The server runs on your computer and talks only to `api.e-boekhouden.nl`. It has no server, tracking or analytics of its own.
+- The server runs on your computer and talks only to `https://api.e-boekhouden.nl` (HTTP redirects are rejected). It has no server, tracking or analytics of its own.
 - **What the assistant reads is sent to your AI provider** (for example Anthropic or GitHub/Microsoft), because that's how the assistant can answer you. Check that this fits your privacy obligations, especially for customer data.
-- Your token is stored in your app's configuration file. Don't share that file, and don't put your token in a repository. If a token leaks, delete it in e-Boekhouden and create a new one.
+- Your token is stored in your app's configuration file. Don't share that file, restrict its permissions (`chmod 600` on macOS/Linux), and don't put your token in a repository or shell history. If a token leaks, delete it in e-Boekhouden and create a new one.
+- **`EBOEKHOUDEN_ALLOW_WRITE=false` is enforced only by this MCP server.** The e-Boekhouden API token itself always has full read and write permissions (and linked-administration access for accountant accounts). If your AI client also has file-read or shell tools, ensure the config file holding your token is not exposed to untrusted prompts.
 
 ## Troubleshooting
 

@@ -2,12 +2,15 @@
 // Auth: POST /v1/session with the API token gives a short-lived session token,
 // which is sent as "Authorization: Bearer <token>" on every other call.
 
-const BASE_URL = process.env.EBOEKHOUDEN_BASE_URL ?? "https://api.e-boekhouden.nl";
+const BASE_URL = "https://api.e-boekhouden.nl";
 
 // Rate limiting: e-Boekhouden answers 429 (API_001) with a Retry-After header in seconds.
 // A 429 means the request was refused, not processed, so retrying is safe even for POSTs.
 const MAX_RETRIES = 3;
 const MAX_WAIT_MS = 60_000; // Don't keep a tool call hanging longer than this per wait.
+const REQUEST_TIMEOUT_MS = 30_000;
+const SHUTDOWN_TIMEOUT_MS = 5_000;
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB cap on API response bodies.
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -90,6 +93,8 @@ export class EBoekhoudenClient {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ accessToken: this.apiToken, source: this.source }),
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       }),
     );
     const body = await parseBody(res);
@@ -108,6 +113,8 @@ export class EBoekhoudenClient {
       await fetch(`${BASE_URL}/v1/session`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(SHUTDOWN_TIMEOUT_MS),
       });
     } catch {
       // Best effort: the session expires on its own anyway.
@@ -124,13 +131,15 @@ export class EBoekhoudenClient {
       const token = await this.getSessionToken();
       return fetchWithRetry(() =>
         fetch(url, {
-        method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-          ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
-        },
-        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+          method,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+            ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+          },
+          body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+          redirect: "error",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         }),
       );
     };
@@ -138,6 +147,7 @@ export class EBoekhoudenClient {
     let res = await send();
     if (res.status === 401) {
       // Session expired or was revoked: get a fresh one and try once more.
+      await res.body?.cancel();
       this.token = undefined;
       res = await send();
     }
@@ -148,7 +158,40 @@ export class EBoekhoudenClient {
 }
 
 async function parseBody(res: Response): Promise<unknown> {
-  const text = await res.text();
+  const contentLength = Number(res.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
+    await res.body?.cancel();
+    throw new Error(`e-Boekhouden API response exceeded ${MAX_RESPONSE_BYTES} bytes.`);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) return null;
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        await reader.cancel();
+        throw new Error(`e-Boekhouden API response exceeded ${MAX_RESPONSE_BYTES} bytes.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (totalBytes === 0) return null;
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder().decode(combined);
   if (!text) return null;
   try {
     return JSON.parse(text);

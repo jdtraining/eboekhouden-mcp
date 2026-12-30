@@ -42,10 +42,11 @@ Behandel het token als een wachtwoord: wie het heeft, kan je boekhouding lezen e
 ```powershell
 git clone https://github.com/jdtraining/eboekhouden-mcp.git
 cd eboekhouden-mcp
-npm install
+npm ci --ignore-scripts
+npm run build
 ```
 
-`npm install` bouwt de server ook meteen. Heb je geen git, kies dan op GitHub **Code > Download ZIP**, pak het bestand uit en voer `npm install` uit in die map.
+`npm ci --ignore-scripts` installeert exact de vastgelegde versies uit `package-lock.json` zonder install-scripts uit te voeren, en `npm run build` bouwt de server. Heb je geen git, kies dan op GitHub **Code > Download ZIP**, pak het bestand uit en voer die commando's uit in die map.
 
 In de volgende stap heb je het volledige pad naar `dist/index.js` nodig, bijvoorbeeld `C:\Users\jij\eboekhouden-mcp\dist\index.js`. Zo zie je het:
 
@@ -92,8 +93,10 @@ Schrijf in JSON elke backslash in een Windows-pad dubbel (`\\`). Sluit Claude De
 <summary><b>Claude Code</b></summary>
 
 ```powershell
-claude mcp add eboekhouden --scope user -e EBOEKHOUDEN_API_TOKEN=jouw-token -e EBOEKHOUDEN_ALLOW_WRITE=false -- node "C:\Users\jij\eboekhouden-mcp\dist\index.js"
+claude mcp add eboekhouden --scope user -e EBOEKHOUDEN_ALLOW_WRITE=false -- node "C:\Users\jij\eboekhouden-mcp\dist\index.js"
 ```
+
+Voeg daarna `EBOEKHOUDEN_API_TOKEN` toe aan de `eboekhouden`-sectie in `~/.claude.json` (geef `-e EBOEKHOUDEN_API_TOKEN=...` liever niet direct op de command-line mee, anders belandt je token in je shell-geschiedenis). Beperk op macOS/Linux de rechten met `chmod 600 ~/.claude.json`.
 
 Start een nieuwe sessie. Met `/mcp` zie je of de server verbonden is.
 
@@ -157,7 +160,7 @@ Tips om veilig te werken:
 
 - Begin met alleen lezen en zet schrijven pas aan als je vertrouwt hoe het werkt.
 - Laat de assistent elke factuur of boeking eerst aan je laten zien voordat hij die aanmaakt. Claude en Copilot vragen om toestemming voor elke schrijfactie, tenzij je die permanent hebt toegestaan.
-- `create_invoice` met `sendEmail` mailt de factuur **meteen** naar je klant. Vraag daar alleen om als je echt wilt versturen.
+- `create_invoice` kan facturen alleen mailen als **zowel** `EBOEKHOUDEN_ALLOW_WRITE=true` als `EBOEKHOUDEN_ALLOW_EMAIL=true` aanstaan. Als dat aanstaat, mailt `sendEmail` de factuur **meteen** naar je klant. Vraag daar alleen om als je echt wilt versturen.
 - Controleer in e-Boekhouden zelf wat er is aangemaakt. Jij blijft verantwoordelijk voor je boekhouding.
 
 Herstart de server na het wijzigen van een instelling: start je app opnieuw, of verbind de server opnieuw.
@@ -196,13 +199,15 @@ Tekstfilters ondersteunen de jokertekens `%` (willekeurige tekens) en `?` (één
 |---|---|---|
 | `EBOEKHOUDEN_API_TOKEN` | (verplicht) | Je e-Boekhouden API-token |
 | `EBOEKHOUDEN_ALLOW_WRITE` | `false` | `true` voegt de tools toe die gegevens aanmaken en wijzigen |
+| `EBOEKHOUDEN_ALLOW_EMAIL` | `false` | `true` (samen met `EBOEKHOUDEN_ALLOW_WRITE=true`) zet de optie `sendEmail` op `create_invoice` aan om facturen direct naar klanten te mailen |
 | `EBOEKHOUDEN_SOURCE` | `eboekh_mcp` | Naam waarmee deze koppeling zich bij e-Boekhouden meldt; helpt hun support de koppeling te herkennen. Maximaal 10 tekens: letters, cijfers, underscores en spaties |
 
 ## Privacy en beveiliging
 
-- De server draait op je eigen computer en praat alleen met `api.e-boekhouden.nl`. Er is geen eigen server, tracking of analytics.
+- De server draait op je eigen computer en praat alleen met `https://api.e-boekhouden.nl` (HTTP-redirects worden geweigerd). Er is geen eigen server, tracking of analytics.
 - **Wat de assistent leest, gaat naar je AI-aanbieder** (bijvoorbeeld Anthropic of GitHub/Microsoft), want zo kan de assistent je antwoorden. Ga na of dat past bij je privacyverplichtingen, zeker bij klantgegevens (AVG).
-- Je token staat in het configuratiebestand van je app. Deel dat bestand niet en zet je token nooit in een repository. Is een token uitgelekt? Verwijder het in e-Boekhouden en maak een nieuw aan.
+- Je token staat in het configuratiebestand van je app. Deel dat bestand niet, beperk de bestandsrechten (`chmod 600` op macOS/Linux) en zet je token nooit in een repository of shell-geschiedenis. Is een token uitgelekt? Verwijder het in e-Boekhouden en maak een nieuw aan.
+- **`EBOEKHOUDEN_ALLOW_WRITE=false` wordt alleen door deze MCP-server afgedwongen.** Het e-Boekhouden API-token zelf heeft altijd volledige lees- en schrijfrechten (en bij accountantsaccounts toegang tot gekoppelde administraties). Gebruik je een AI-agent die ook bestanden kan lezen of shell-commando's kan draaien, zorg dan dat het configuratiebestand met je token niet bereikbaar is voor onvertrouwde prompts.
 
 ## Problemen oplossen
 

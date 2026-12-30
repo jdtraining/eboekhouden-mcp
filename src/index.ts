@@ -12,6 +12,7 @@ if (!apiToken) {
   process.exit(1);
 }
 const allowWrite = /^(1|true|yes)$/i.test(process.env.EBOEKHOUDEN_ALLOW_WRITE ?? "");
+const allowEmail = allowWrite && /^(1|true|yes)$/i.test(process.env.EBOEKHOUDEN_ALLOW_EMAIL ?? "");
 const client = new EBoekhoudenClient(apiToken, process.env.EBOEKHOUDEN_SOURCE ?? "eboekh_mcp");
 
 const server = new McpServer({ name: "eboekhouden", version: "0.1.0" });
@@ -19,7 +20,16 @@ const server = new McpServer({ name: "eboekhouden", version: "0.1.0" });
 // ---------- helpers ----------
 
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
-const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as const;
+const WRITE_ADDITIVE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as const;
+const WRITE_DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } as const;
+
+function localToday(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD");
 const id = z.number().int().positive();
@@ -408,7 +418,7 @@ if (allowWrite) {
       title: "Create relation",
       description: "Create a new customer or supplier. Search with list_relations first to avoid duplicates.",
       inputSchema: { ...relationFields, name: z.string().describe("Company or person name.") },
-      annotations: WRITE,
+      annotations: WRITE_ADDITIVE,
     },
     wrap(async (a) => client.request("POST", "/v1/relation", { body: a })),
   );
@@ -419,10 +429,21 @@ if (allowWrite) {
       title: "Update relation",
       description: "Change fields of an existing relation. Only the fields you give are changed.",
       inputSchema: { id, ...relationFields },
-      annotations: { ...WRITE, idempotentHint: true },
+      annotations: { ...WRITE_DESTRUCTIVE, idempotentHint: true },
     },
     wrap(async ({ id: relId, ...fields }) => client.request("PATCH", `/v1/relation/${relId}`, { body: fields })),
   );
+
+  const sendEmailSchema = z
+    .object({
+      fromEmail: z.email(),
+      fromName: z.string().optional(),
+      subject: z.string(),
+      body: z.string().describe("HTML allowed."),
+      attachUbl: z.boolean().optional(),
+    })
+    .optional()
+    .describe("Emails the invoice to the relation right away. Omit to only create it.");
 
   server.registerTool(
     "create_invoice",
@@ -430,7 +451,10 @@ if (allowWrite) {
       title: "Create invoice",
       description:
         "Create a sales invoice in the invoicing module. Needs a relationId (list_relations), templateId (list_invoice_templates) and a revenue ledgerId per line (list_ledgers, category VW). " +
-        "Set bookAsMutation to also book it in the administration. If sendEmail is given, the invoice is emailed to the customer IMMEDIATELY — only do that when the user explicitly asked to send it.",
+        "Set bookAsMutation to also book it in the administration. " +
+        (allowEmail
+          ? "If sendEmail is given, the invoice is emailed to the customer IMMEDIATELY — only do that when the user explicitly asked to send it."
+          : "Emailing invoices is disabled unless EBOEKHOUDEN_ALLOW_EMAIL=true is also set."),
       inputSchema: {
         relationId: id,
         templateId: id.describe("Invoice template ID."),
@@ -464,31 +488,23 @@ if (allowWrite) {
           })
           .optional()
           .describe("Also process the invoice as a mutation in the administration."),
-        sendEmail: z
-          .object({
-            fromEmail: z.string(),
-            fromName: z.string().optional(),
-            subject: z.string(),
-            body: z.string().describe("HTML allowed."),
-            attachUbl: z.boolean().optional(),
-          })
-          .optional()
-          .describe("Emails the invoice to the relation right away. Omit to only create it."),
+        ...(allowEmail ? { sendEmail: sendEmailSchema } : {}),
         emailTemplateId: id.optional(),
         print: z.boolean().optional(),
       },
-      annotations: WRITE,
+      annotations: WRITE_DESTRUCTIVE,
     },
-    wrap(async ({ bookAsMutation, sendEmail, date: d, ...rest }) =>
-      client.request("POST", "/v1/invoice", {
+    wrap(async (args) => {
+      const { bookAsMutation, sendEmail, date: d, ...rest } = args as typeof args & { sendEmail?: unknown };
+      return client.request("POST", "/v1/invoice", {
         body: {
           ...rest,
-          date: d ?? new Date().toISOString().slice(0, 10),
+          date: d ?? localToday(),
           ...(bookAsMutation ? { mutation: bookAsMutation } : {}),
-          ...(sendEmail ? { email: sendEmail } : {}),
+          ...(allowEmail && sendEmail ? { email: sendEmail } : {}),
         },
-      }),
-    ),
+      });
+    }),
   );
 
   server.registerTool(
@@ -524,7 +540,7 @@ if (allowWrite) {
           )
           .min(1),
       },
-      annotations: WRITE,
+      annotations: WRITE_DESTRUCTIVE,
     },
     wrap(async (a) => client.request("POST", "/v1/mutation", { body: { ...a, type: String(a.type) } })),
   );
@@ -535,7 +551,8 @@ if (allowWrite) {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error(`e-Boekhouden MCP server running (${allowWrite ? "read + write" : "read-only"}).`);
+  const mode = allowEmail ? "read + write + email" : allowWrite ? "read + write" : "read-only";
+  console.error(`e-Boekhouden MCP server running (${mode}).`);
 }
 
 const shutdown = async () => {
