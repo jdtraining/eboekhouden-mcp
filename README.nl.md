@@ -225,6 +225,7 @@ Tekstfilters ondersteunen de jokertekens `%` (willekeurige tekens) en `?` (één
 ```powershell
 npm install        # installeren en bouwen
 npm run build      # opnieuw bouwen na wijzigingen in src/
+npm test           # bouwen en de tests draaien (geen token nodig, er gaat niets naar e-Boekhouden)
 npm run inspect    # tools testen in de MCP Inspector (zet eerst EBOEKHOUDEN_API_TOKEN)
 ```
 

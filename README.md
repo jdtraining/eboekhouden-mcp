@@ -225,6 +225,7 @@ Text filters accept the wildcards `%` (any characters) and `?` (one character), 
 ```powershell
 npm install        # install and build
 npm run build      # build again after changes in src/
+npm test           # build and run the tests (no token needed, nothing is sent to e-Boekhouden)
 npm run inspect    # test the tools in the MCP Inspector (set EBOEKHOUDEN_API_TOKEN first)
 ```
 

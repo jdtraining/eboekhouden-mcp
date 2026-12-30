@@ -35,6 +35,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
+    "test": "npm run build && node --test test/client.test.mjs test/server.test.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "prepare": "npm run build"
   },
