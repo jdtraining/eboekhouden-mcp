@@ -488,20 +488,29 @@ if (allowWrite) {
           })
           .optional()
           .describe("Also process the invoice as a mutation in the administration."),
-        ...(allowEmail ? { sendEmail: sendEmailSchema } : {}),
+        // When emailing is off, keep the field so a request to email is refused instead of silently dropped.
+        sendEmail: allowEmail
+          ? sendEmailSchema
+          : z.unknown().optional().describe("Disabled in this setup. Do not use: the call is refused and no invoice is created."),
         emailTemplateId: id.optional(),
         print: z.boolean().optional(),
       },
       annotations: WRITE_DESTRUCTIVE,
     },
     wrap(async (args) => {
-      const { bookAsMutation, sendEmail, date: d, ...rest } = args as typeof args & { sendEmail?: unknown };
+      const { bookAsMutation, sendEmail, date: d, ...rest } = args;
+      if (sendEmail != null && !allowEmail) {
+        throw new Error(
+          "Emailing invoices is turned off, so no invoice was created. Leave out sendEmail to create it without emailing, " +
+            "or set EBOEKHOUDEN_ALLOW_EMAIL=true and restart the server.",
+        );
+      }
       return client.request("POST", "/v1/invoice", {
         body: {
           ...rest,
           date: d ?? localToday(),
           ...(bookAsMutation ? { mutation: bookAsMutation } : {}),
-          ...(allowEmail && sendEmail ? { email: sendEmail } : {}),
+          ...(sendEmail ? { email: sendEmail } : {}),
         },
       });
     }),

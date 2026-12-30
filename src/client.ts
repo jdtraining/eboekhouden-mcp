@@ -66,6 +66,19 @@ export class EBoekhoudenError extends Error {
   }
 }
 
+/** A write was sent but no usable answer came back, so it may or may not have been processed. */
+export class UnknownOutcomeError extends Error {
+  constructor(method: string, path: string, cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `No usable answer from e-Boekhouden to ${method} ${path} (${reason}). ` +
+        "The change MAY HAVE BEEN SAVED anyway. Do not repeat this call yet: first look up in e-Boekhouden whether it was saved " +
+        "(list_invoices, list_mutations or list_relations), otherwise you may create a duplicate.",
+      { cause },
+    );
+  }
+}
+
 export class EBoekhoudenClient {
   private token?: string;
   private tokenExpiresAt = 0;
@@ -127,10 +140,14 @@ export class EBoekhoudenClient {
       if (value !== undefined && value !== "") url.searchParams.append(key, String(value));
     }
 
+    // True while a request has been sent and e-Boekhouden hasn't refused it.
+    let maybeProcessed = false;
+
     const send = async () => {
       const token = await this.getSessionToken();
-      return fetchWithRetry(() =>
-        fetch(url, {
+      return fetchWithRetry(async () => {
+        maybeProcessed = true;
+        const res = await fetch(url, {
           method,
           headers: {
             Authorization: `Bearer ${token}`,
@@ -140,18 +157,27 @@ export class EBoekhoudenClient {
           body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
           redirect: "error",
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        }),
-      );
+        });
+        maybeProcessed = res.ok;
+        return res;
+      });
     };
 
-    let res = await send();
-    if (res.status === 401) {
-      // Session expired or was revoked: get a fresh one and try once more.
-      await res.body?.cancel();
-      this.token = undefined;
+    let res: Response;
+    let body: unknown;
+    try {
       res = await send();
+      if (res.status === 401) {
+        // Session expired or was revoked: get a fresh one and try once more.
+        await res.body?.cancel();
+        this.token = undefined;
+        res = await send();
+      }
+      body = await parseBody(res);
+    } catch (err) {
+      if (method !== "GET" && maybeProcessed) throw new UnknownOutcomeError(method, path, err);
+      throw err;
     }
-    const body = await parseBody(res);
     if (!res.ok) throw new EBoekhoudenError(res.status, body, res.headers.get("Retry-After"));
     return body as T;
   }
